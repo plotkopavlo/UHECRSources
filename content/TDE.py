@@ -145,6 +145,8 @@ ERROR_MSG = '<span style="color:#c0392b;font-weight:600;">Composition exceeds 10
 # of bordered boxes.
 _CSS = """
 <style>
+.jp-mod-outputsScrolled .jp-Cell-outputArea, .jp-OutputArea.jp-mod-scrolled,
+.jp-Cell-outputArea { max-height: none !important; overflow-y: visible !important; }
 .tde-app { max-width: 1180px; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
 .tde-header { background: linear-gradient(135deg,#2b3b4a 0%,#3d5a73 100%);
     color:#fff; padding:18px 22px; border-radius:14px; margin-bottom:6px; }
