@@ -161,6 +161,10 @@ _CSS = """
 .tde-section-title { font-size:13px; font-weight:700; letter-spacing:.04em;
     text-transform:uppercase; color:#7a8794; margin:2px 0 6px; }
 .tde-app .widget-button { border-radius:9px; }
+.tde-note { font-size:12px; color:#5c6670; line-height:1.5; }
+.tde-result { font-size:13px; color:#2b3b4a; background:#f4f7f6; border-radius:9px;
+    padding:8px 12px; line-height:1.7; margin-top:6px; }
+.tde-result td, .tde-result th { padding:1px 10px 1px 0; text-align:left; }
 .tde-app .widget-checkbox { width:auto; margin:1px 0; }
 .tde-app .widget-toggle-buttons .widget-toggle-button { margin:0 4px 4px 0; }
 </style>
@@ -410,6 +414,7 @@ class TDEsUI:
                    "Auger2019": True, "RNO-G": True, "GRAND200K": True},
         }
         self.E_p_min = 1  # GeV
+        self.fit_override = None  # set by the fit panel to plot a fitted result
 
         log("building scenario widgets")
         self.scenarios = {k: Scenario(k) for k in SCENARIOS}
@@ -498,15 +503,19 @@ class TDEsUI:
 
         self.plot_button = widgets.Button(description="Create plot", icon="chart-line",
                                           button_style="primary")
-        self.plot_button.on_click(lambda _b: self.plot_data_simple())
+        self.plot_button.on_click(lambda _b: self._plot_from_cards())
         buttons = HBox([self.plot_button])
 
         self.plot_output = widgets.Output()
 
         self.preset_selector.observe(self._on_preset, names="value")
 
+        from types import SimpleNamespace
+        from tde_fitter import FitPanel
+        self.fit_panel = FitPanel(self, SimpleNamespace(**globals()))
+
         self.box_ui = VBox([HTML(_CSS), header, preset_card, *cards,
-                            data_card, buttons, self.plot_output])
+                            data_card, buttons, self.fit_panel.card, self.plot_output])
         self.box_ui.add_class("tde-app")
 
     def _make_checks(self, items, handler):
@@ -582,7 +591,7 @@ class TDEsUI:
         self.syst_widgets[("Auger", "SigmaXmean")].value = sigma
         for field in ("E", "Xmean", "SigmaXmean"):
             self.syst_widgets[("TA", field)].value = 0.0
-        self.plot_data_simple()
+        self._plot_from_cards()
 
     # ---- physics ------------------------------------------------------- #
 
@@ -630,6 +639,15 @@ class TDEsUI:
         return r_dsg + r_fdr + r_aalc
 
     def get_scan_comb_result(self):
+        if self.fit_override is not None:
+            # fitted local rates and template fractions, used as they are
+            self.plot_index = self.fit_override["plot_index"]
+            frac_lr = self.fit_override["frac_lr"]
+            self.plot_frac_lr = frac_lr
+            self.plot_results_comb = self.get_comb_result(self.plot_index, frac_lr)
+            self.plot_results_each = self.get_each_type_result(self.plot_index, frac_lr)
+            return
+
         p = {k: self.scenarios[k].params for k in SCENARIOS}
         self.plot_index = tuple(
             p[k][idx] for k in SCENARIOS
@@ -902,6 +920,11 @@ class TDEsUI:
             energy, limit = pao["energy"], pao["limit"]
             plt.loglog(energy, limit, color="magenta", lw=0.9)
             plt.text(energy[0] * 2, limit[0] * 0.5, "Auger 2019", color="magenta")
+
+    def _plot_from_cards(self):
+        """Plot the parameters of the event cards (not a fit result)."""
+        self.fit_override = None
+        self.plot_data_simple()
 
     def plot_data_simple(self, *args, **kwargs):
         log("plot requested")
