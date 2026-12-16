@@ -947,7 +947,6 @@ class TDEsUI:
             plt.legend(loc="upper right")
 
             plt.suptitle(title, color="gray", fontsize=24, weight="semibold", y=0.99)
-            plt.tight_layout(rect=(0, 0, 1, 0.95))
             plt.subplots_adjust(left=0.08, right=0.95, bottom=0.09, top=0.95)
             plt.show()
         log("plot done")
