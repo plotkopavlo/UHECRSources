@@ -19,15 +19,36 @@ Usage (inside the notebook)::
 """
 
 import json
+import time
 from functools import lru_cache
 
+_T0 = time.time()
+_LOG_LINES = []
+_LOG_WIDGET = None
+
+
+def log(msg):
+    """Print a timestamped progress line, and keep it in the UI's log panel."""
+    line = f"[TDE {time.time() - _T0:7.2f}s] {msg}"
+    _LOG_LINES.append(line)
+    if _LOG_WIDGET is None:
+        print(line, flush=True)
+    else:
+        _LOG_WIDGET.value = "\n".join(_LOG_LINES[-200:])
+
+
+log("importing numpy")
 import numpy as np
+log("importing matplotlib")
 import matplotlib.pyplot as plt
+log("importing ipywidgets")
 import ipywidgets as widgets
 from ipywidgets import GridspecLayout, VBox, HBox, HTML
 from IPython.display import display
 
+log("importing tde_result")
 from tde_result import PropagationResult, get_AZN
+log("imports done")
 
 DATA_DIR = "data_TDE"
 
@@ -368,6 +389,7 @@ class Scenario:
 
 class TDEsUI:
     def __init__(self):
+        log("reading spectra_data.json")
         with open("spectra_data.json") as fh:
             self.spectra_data = {name: {k: np.asarray(v, dtype=float) for k, v in fields.items()}
                                  for name, fields in json.load(fh).items()}
@@ -383,10 +405,13 @@ class TDEsUI:
         }
         self.E_p_min = 1  # GeV
 
+        log("building scenario widgets")
         self.scenarios = {k: Scenario(k) for k in SCENARIOS}
 
         self._apply_mpl_style()
+        log("building UI")
         self._build_ui()
+        log("UI ready")
 
     # ---- styling ------------------------------------------------------- #
 
@@ -553,6 +578,7 @@ class TDEsUI:
     @staticmethod
     @lru_cache(maxsize=1)
     def _grid():
+        log(f"loading {DATA_DIR}/egrid.npy and known_spec.npy")
         return np.load(f"{DATA_DIR}/egrid.npy"), np.load(f"{DATA_DIR}/known_spec.npy")
 
     @staticmethod
@@ -562,6 +588,7 @@ class TDEsUI:
         # spectra needed for the current plot are read, never the whole grid.
         egrid, known_spec = TDEsUI._grid()
         path = f"{DATA_DIR}/state_{key}_{r}_{rmax}_{b}_{m}.npy"
+        log(f"loading {path}")
         try:
             state = np.load(path)
         except FileNotFoundError:
@@ -865,16 +892,28 @@ class TDEsUI:
             plt.loglog(energy, limit, color="magenta", lw=0.9)
             plt.text(energy[0] * 2, limit[0] * 0.5, "Auger 2019", color="magenta")
 
-    def plot_data_simple(self, title="TDE source model", label_E=2.8e11,
-                         label_offset=0.5, label_alpha=0.2, plot_total_flux=True):
+    def plot_data_simple(self, *args, **kwargs):
+        log("plot requested")
+        try:
+            self._plot(*args, **kwargs)
+        except Exception:
+            import traceback
+            log("ERROR while plotting:\n" + traceback.format_exc())
+            raise
+
+    def _plot(self, title="TDE source model", label_E=2.8e11,
+              label_offset=0.5, label_alpha=0.2, plot_total_flux=True):
         with self.plot_output:
             self.plot_output.clear_output(wait=True)
             fig, axs = plt.subplots(2, 2, figsize=(14, 9.5),
                                     gridspec_kw={"height_ratios": (1, 0.63),
                                                  "hspace": 0.3, "wspace": 0.3})
 
+            log("plot: combining spectra")
             self.get_scan_comb_result()
+            log("plot: Xmax model")
             self.change_xmax_model()
+            log("plot: cosmic rays, neutrinos, Xmax")
 
             fig.sca(axs[0][0])
             self.plot_cosmic_rays(self.plot_results_comb, self.plot_results_each,
@@ -900,6 +939,7 @@ class TDEsUI:
             plt.tight_layout(rect=(0, 0, 1, 0.95))
             plt.subplots_adjust(left=0.08, right=0.95, bottom=0.09, top=0.95)
             plt.show()
+        log("plot done")
 
     def _energy_band(self, *detectors):
         lower = min(self.cr_syst[d]["E"] for d in detectors)
@@ -908,4 +948,9 @@ class TDEsUI:
     # ---- entry point --------------------------------------------------- #
 
     def display(self):
-        return display(self.box_ui)
+        global _LOG_WIDGET
+        _LOG_WIDGET = widgets.Textarea(
+            value="\n".join(_LOG_LINES), disabled=True,
+            layout=widgets.Layout(width="100%", height="160px"))
+        log_box = widgets.Accordion(children=[_LOG_WIDGET], titles=("Log",))
+        return display(VBox([self.box_ui, log_box]))
