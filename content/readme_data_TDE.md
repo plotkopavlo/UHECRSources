@@ -1,87 +1,56 @@
+# `data_TDE/`: propagated TDE spectra
 
-# Data_TDE Database
+Precomputed PriNCe propagation results for the three tidal disruption events
+(AT2019dsg, AT2019fdr, AT2019aalc), one file per spectrum, so the browser tool
+reads only the files it needs for the current plot.
 
-This folder contains the simulation results and related data for various configurations of cosmic ray and neutrino spectra, generated from astrophysical models. The data is organized in `.npy` format files, allowing easy loading and analysis using Python.
+## Files
 
-## Directory Structure
+| File | Content |
+|---|---|
+| `egrid.npy` | Energy grid per nucleon [GeV], 88 points |
+| `known_spec.npy` | Neucosma ids of the 91 propagated species (sorted) |
+| `state_<event>_<iR>_<iRmax>_<iB>_<m>.npy` | One propagated state, 91 × 88 values |
+| `manifest.json` | Provenance of the export (source HDF5 file, date, scale), written by `tools/extract_tde_states.py` |
 
-```
-data_TDE/
-│
-├── energy_CR.npy               # Energy array used in cosmic ray spectrum calculations
-├── energy_nu.npy               # Energy array used in neutrino spectrum calculations
-│
-├── dsg_<parameters>_<injected>_<group>.npy   # Spectrum data for DSG model
-├── fdr_<parameters>_<injected>_<group>.npy   # Spectrum data for FDR model
-├── aalc_<parameters>_<injected>_<group>.npy  # Spectrum data for AALC model
-│
-└── (many files with similar naming patterns)
-```
+- `event`: `dsg`, `fdr`, `aalc`
+- `iR`: index into the radius grid `RADIUS` in `TDE.py` (13 values, 5e16 to 5e18 cm)
+- `iRmax`: index into `RIGIDITY_MAX` (13 values, 1 to 50 EV)
+- `iB`: index into `B_FIELD` (one value)
+- `m`: injected species, in the order H, He, C, N, O, Na, Si, Fe
 
-### Naming Convention for Spectrum Files
+3 events × 13 × 13 × 1 × 8 species = 4056 state files.
 
-Each file in the database follows a specific naming convention to indicate its model, configuration parameters, and spectrum type:
+## State layout
 
-```
-<model>_<radius>_<rigidity_max>_<B_value>_<input_spec>_<group>.npy
-```
-
-- **model**: Indicates the astrophysical model used. Possible values:
-  - `dsg` for DSG model
-  - `fdr` for FDR model
-  - `aalc` for AALC model
-- **radius**, **rigidity_max**, **B_value**: Indices representing configuration parameters.
-- **input_spec**: Specifies the injected input spectrum configuration.
-- **group**: Represents the atomic group or category used in the spectrum calculation:
-  - `"1_1"`, `"2_4"`, `"5_14"`, `"15_28"`, `"29_56"` for specific atomic groups.
-  - `"CR"` for cosmic ray spectra.
-  - `"nu_source"` and `"nu_cosmo"` for source and cosmogenic neutrino spectra, respectively.
-
-### Example Filenames
-
-- `dsg_0_2_3_1_15_28.npy`: Spectrum data for the DSG model with radius=0, rigidity_max=2, B_value=3, input_spec=1, and atomic group 15–28.
-- `aalc_1_3_5_2_CR.npy`: Cosmic ray spectrum data for the AALC model with radius=1, rigidity_max=3, B_value=5, input_spec=2.
-
-## Contents of Each File
-
-- **`energy_CR.npy`**: The energy array corresponding to all cosmic ray (`CR`) spectra.
-- **`energy_nu.npy`**: The energy array for all neutrino (`nu_source` and `nu_cosmo`) spectra.
-- **`<model>_<parameters>_<group>.npy` files**: Contain spectrum data as a numpy array, structured based on the configuration parameters and group.
-
-## Usage
-
-You can load these `.npy` files in Python using `numpy.load()`:
+A state is the PriNCe state vector: the species of `known_spec` in order, each
+a block of `len(egrid)` values holding the spectrum in energy per nucleon,
+already multiplied by c/4π (as in `plotterTDE`). `tde_result.PropagationResult`
+reads it without PriNCe:
 
 ```python
 import numpy as np
+from tde_result import PropagationResult
 
-# Load energy array for cosmic rays
-energy_CR = np.load("data_TDE/energy_CR.npy")
+egrid = np.load("data_TDE/egrid.npy")
+known_spec = np.load("data_TDE/known_spec.npy")
+res = PropagationResult(np.load("data_TDE/state_dsg_4_4_0_3.npy"), egrid, known_spec)
 
-# Load specific spectrum data
-spectrum_dsg = np.load("data_TDE/dsg_0_2_3_1_15_28.npy")
+E, E3J = res.get_solution_group("CR")          # all nuclei, E^3 J
+E, mean_lnA, var_lnA = res.get_lnA([s for s in res.known_species if s >= 100])
+E, nu = res.get_solution_group([16])           # source neutrinos (E^3 dN/dE)
 ```
 
-### Example Analysis Script
+Results can be added and multiplied by numbers, like PriNCe results.
 
-Here’s a quick example of plotting a spectrum:
+## Regenerating the files
 
-```python
-import matplotlib.pyplot as plt
-import numpy as np
+On the cluster, next to the TDE `collected*.hdf5` (needs numpy and h5py only):
 
-energy_CR = np.load("data_TDE/energy_CR.npy")
-spectrum_dsg = np.load("data_TDE/dsg_0_2_3_1_15_28.npy")
-
-plt.loglog(energy_CR, spectrum_dsg)
-plt.xlabel("Energy")
-plt.ylabel("Spectrum")
-plt.title("DSG Model Spectrum for Group 15-28")
-plt.show()
+```bash
+python tools/extract_tde_states.py /path/collected_TDE.hdf5 --info          # inspect
+python tools/extract_tde_states.py /path/collected_TDE.hdf5 data_TDE_new \
+       --compare content/data_TDE                                          # export + check
 ```
 
-## Notes
-
-- Ensure that the `data_TDE` folder and its contents are in the same directory as your Python scripts, or provide the full path.
-- These spectra can be used for further astrophysical analyses and visualizations.
-- If additional models or configurations are added, ensure they follow the same naming conventions for consistency.
+Copy `data_TDE_new/` over `content/data_TDE/`.

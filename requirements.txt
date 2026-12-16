@@ -47,9 +47,8 @@ ipyleaflet
 # Python: plotting libraries (optional)
 plotly>=5,<6
 bqplot
-#Python: TDE (optional)
+#Python: TDE (optional; the tool needs only numpy, matplotlib, ipywidgets)
 numpy >= 2.1.2
-prince-cr 
 
 
 

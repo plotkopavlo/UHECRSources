@@ -8,19 +8,28 @@ It is designed to run in JupyterLite (Pyodide). The heavy propagation is done
 offline; here we only load the `state_*.npy` grids, weight them by the chosen
 source composition and local rate, and plot the result against data.
 
+Only numpy, matplotlib and ipywidgets are needed: the propagated states are
+read with `tde_result.PropagationResult` (a numpy port of PriNCe's result
+class), and the measured data come from `spectra_data.json`.
+
 Usage (inside the notebook)::
 
     ui = TDEsUI()
     ui.display()
 """
 
-import pickle
+import json
+from functools import lru_cache
 
 import numpy as np
 import matplotlib.pyplot as plt
 import ipywidgets as widgets
 from ipywidgets import GridspecLayout, VBox, HBox, HTML
 from IPython.display import display
+
+from tde_result import PropagationResult, get_AZN
+
+DATA_DIR = "data_TDE"
 
 # --------------------------------------------------------------------------- #
 # Physics constants / static configuration                                    #
@@ -359,8 +368,9 @@ class Scenario:
 
 class TDEsUI:
     def __init__(self):
-        with open("spectra_data.pkl", "rb") as fh:
-            self.spectra_data = pickle.load(fh)
+        with open("spectra_data.json") as fh:
+            self.spectra_data = {name: {k: np.asarray(v, dtype=float) for k, v in fields.items()}
+                                 for name, fields in json.load(fh).items()}
 
         self.air_shower_model = {"name": DEFAULT_AIR_SHOWER, "model": None}
         self._reverting = False  # guard for the air-shower revert-on-select
@@ -540,22 +550,32 @@ class TDEsUI:
 
     # ---- physics ------------------------------------------------------- #
 
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def _grid():
+        return np.load(f"{DATA_DIR}/egrid.npy"), np.load(f"{DATA_DIR}/known_spec.npy")
+
+    @staticmethod
+    @lru_cache(maxsize=256)
+    def _load_state(key, r, rmax, b, m):
+        # One file per (event, radius, R_max, B, injected species): only the
+        # spectra needed for the current plot are read, never the whole grid.
+        egrid, known_spec = TDEsUI._grid()
+        path = f"{DATA_DIR}/state_{key}_{r}_{rmax}_{b}_{m}.npy"
+        try:
+            state = np.load(path)
+        except FileNotFoundError:
+            raise FileNotFoundError(
+                f"{path} is missing. Export the states with tools/extract_tde_states.py "
+                f"and copy them to content/{DATA_DIR}/.") from None
+        return PropagationResult(state, egrid, known_spec)
+
     def get_results_from_states(self, plot_index):
-        from prince_cr.solvers import UHECRPropagationResult
-
-        egrid = np.load("data_TDE/egrid.npy")
-        known_spec = np.load("data_TDE/known_spec.npy")
         n = len(INPUT_SPEC)
-
         results = {}
         for i, key in enumerate(SCENARIOS):
-            label = f"{plot_index[3 * i]}_{plot_index[3 * i + 1]}_{plot_index[3 * i + 2]}_"
-            states = [np.load(f"data_TDE/state_{key}_{label}{m}.npy") for m in range(n)]
-            results[key] = [
-                UHECRPropagationResult.from_dict(
-                    {"egrid": egrid, "known_spec": known_spec, "state": s})
-                for s in states
-            ]
+            r, rmax, b = plot_index[3 * i:3 * i + 3]
+            results[key] = [self._load_state(key, r, rmax, b, m) for m in range(n)]
         return results
 
     def get_each_type_result(self, plot_index, frac_lr):
@@ -563,8 +583,8 @@ class TDEsUI:
         out = {}
         for key in SCENARIOS:
             fraction = np.asarray(frac_lr[f"frac_{key}"])
-            combined = np.sum(np.asarray(states[key], dtype=object) * fraction)
-            out[key] = combined * frac_lr[f"lr_{key}"]
+            combined = sum(s * float(f) for s, f in zip(states[key], fraction))
+            out[key] = combined * float(frac_lr[f"lr_{key}"])
         return out[SCENARIOS[0]], out[SCENARIOS[1]], out[SCENARIOS[2]]
 
     def get_comb_result(self, plot_index, frac_lr):
@@ -572,18 +592,16 @@ class TDEsUI:
         return r_dsg + r_fdr + r_aalc
 
     def get_scan_comb_result(self):
-        import astropy.units as u
-
         p = {k: self.scenarios[k].params for k in SCENARIOS}
         self.plot_index = tuple(
             p[k][idx] for k in SCENARIOS
             for idx in ("radius_index", "r_max_index", "b_field_index"))
 
-        e_p_min = (self.E_p_min * u.GeV).to_value(u.erg)
+        e_p_min = self.E_p_min  # GeV; only the ratio e_p_max / e_p_min enters
         frac_lr = {}
         for key in SCENARIOS:
             r_max = RIGIDITY_MAX[p[key]["r_max_index"]]
-            e_p_max = (r_max * 1e9 * u.GeV).to_value(u.erg)
+            e_p_max = r_max * 1e9  # GeV
             weight = p[key]["comp"] * np.log(Z_NUCLEI * e_p_max / (A_NUCLEI * e_p_min))
             frac_lr[f"frac_{key}"] = weight / np.sum(weight)
             frac_lr[f"lr_{key}"] = p[key]["local_rate"] if p[key]["include"] else 1e-5
@@ -623,8 +641,6 @@ class TDEsUI:
     def plot_cosmic_rays(self, result_comb, result_each_tde=None, ls="solid",
                          label_E=2e11, label_offset=1.0, label_alpha=0.2,
                          plot_total_flux=True):
-        from prince_cr.util import get_AZN
-
         auger2019 = self.spectra_data["auger2019"]
         TA2019 = self.spectra_data["TA2019"]
         label_spectrum = np.power(10, np.array([2.75, 2.65, 2.55, 2.45, 2.35]) - label_offset)
@@ -819,33 +835,33 @@ class TDEsUI:
         sets = self.plot_data_sets["nu"]
         if sets["HESE"]:
             HESE = sd["HESE"]
-            uplims = HESE["upper_err"].value == 0
-            plt.errorbar(HESE["energy"].value, HESE["flux"].value,
-                         (HESE["lower_err"].value, HESE["upper_err"].value),
+            uplims = HESE["upper_err"] == 0
+            plt.errorbar(HESE["energy"], HESE["flux"],
+                         (HESE["lower_err"], HESE["upper_err"]),
                          uplims=uplims,
-                         xerr=(HESE["energy"].value * 0.3, HESE["energy"].value * 0.43),
+                         xerr=(HESE["energy"] * 0.3, HESE["energy"] * 0.43),
                          ls="none", color="k")
             plt.text(2e5, 7e-8, "HESE", color="k")
         if sets["IC9yr"]:
             ic = sd["ic_9yr"]
-            plt.loglog(ic["energy"].value, ic["limit"].value, color="blue", lw=1.7)
+            plt.loglog(ic["energy"], ic["limit"], color="blue", lw=1.7)
             plt.text(8e6, 3e-8, "IC 9 year", color="blue")
         if sets["ICGen2"]:
             gen2 = sd["gen2"]
-            limit = gen2["limit"].value
-            plt.loglog(gen2["energy"].value, limit, color="k", lw=0.9)
+            limit = gen2["limit"]
+            plt.loglog(gen2["energy"], limit, color="k", lw=0.9)
             plt.text(2.7e7, limit[int(limit.size / 15)] * 0.55, "IC Gen2", color="k")
         if sets["RNO-G"]:
             rno = sd["rno_g_2020"]
-            plt.loglog(rno["energy"].value, rno["limit"].value / 2, color="tab:olive", lw=0.9)
+            plt.loglog(rno["energy"], rno["limit"] / 2, color="tab:olive", lw=0.9)
             plt.text(3.5e8, 1e-8, "RNO-G", color="tab:olive")
         if sets["GRAND200K"]:
             grand = sd["GRAND200K_new"]
-            plt.loglog(grand["energy"].value, grand["limit"].value, color="r", lw=0.9)
+            plt.loglog(grand["energy"], grand["limit"], color="r", lw=0.9)
             plt.text(1.6e9, 2.0e-9, "GRAND\n200k", color="r")
         if sets["Auger2019"]:
             pao = sd["PAO_nu_2019"]
-            energy, limit = pao["energy"].value, pao["limit"].value
+            energy, limit = pao["energy"], pao["limit"]
             plt.loglog(energy, limit, color="magenta", lw=0.9)
             plt.text(energy[0] * 2, limit[0] * 0.5, "Auger 2019", color="magenta")
 
