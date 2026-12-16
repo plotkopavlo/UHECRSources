@@ -43,7 +43,7 @@ log("importing matplotlib")
 import matplotlib.pyplot as plt
 log("importing ipywidgets")
 import ipywidgets as widgets
-from ipywidgets import GridspecLayout, VBox, HBox, HTML
+from ipywidgets import VBox, HBox, HTML
 from IPython.display import display
 
 log("importing tde_result")
@@ -147,7 +147,7 @@ _CSS = """
 <style>
 .jp-mod-outputsScrolled .jp-Cell-outputArea, .jp-OutputArea.jp-mod-scrolled,
 .jp-Cell-outputArea { max-height: none !important; overflow-y: visible !important; }
-.tde-app { max-width: 1180px; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+.tde-app { max-width: 1100px; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
 .tde-header { background: linear-gradient(135deg,#2b3b4a 0%,#3d5a73 100%);
     color:#fff; padding:18px 22px; border-radius:14px; margin-bottom:6px; }
 .tde-header h1 { margin:0; font-size:22px; font-weight:650; }
@@ -161,6 +161,8 @@ _CSS = """
 .tde-section-title { font-size:13px; font-weight:700; letter-spacing:.04em;
     text-transform:uppercase; color:#7a8794; margin:2px 0 6px; }
 .tde-app .widget-button { border-radius:9px; }
+.tde-app .widget-checkbox { width:auto; margin:1px 0; }
+.tde-app .widget-toggle-buttons .widget-toggle-button { margin:0 4px 4px 0; }
 </style>
 """
 
@@ -237,52 +239,54 @@ class Scenario:
     # ---- widget construction ------------------------------------------- #
 
     def _build_widgets(self):
-        cell = {"width": "max-content"}
+        def field(w, label_w="90px", width="220px"):
+            w.style = {"description_width": label_w}
+            w.layout = widgets.Layout(width=width, margin="2px 0")
+            return w
 
-        self.w_include = widgets.Checkbox(value=True, description="include in plot")
+        self.w_include = widgets.Checkbox(value=True, description="include in plot",
+                                          indent=False, layout={"width": "auto"})
 
-        self.w_radius = widgets.Dropdown(options=RADIUS.tolist(), value=RADIUS[0],
-                                         description="Radius [cm]", layout=cell)
-        self.w_rmax = widgets.Dropdown(options=RIGIDITY_MAX.tolist(), value=RIGIDITY_MAX[0],
-                                       description="R_max [1e9 GV]", layout=cell)
-        self.w_bfield = widgets.Dropdown(options=B_FIELD.tolist(), value=B_FIELD[0],
-                                         description="B [G]", layout=cell)
-        self.w_local_rate = widgets.BoundedFloatText(value=50, min=0, max=1e6, step=0.1,
-                                                     description="local rate:", layout=cell)
-        self.w_redshift = widgets.BoundedFloatText(value=0.020, min=0, max=5.0, step=0.001,
-                                                   description="redshift:", layout=cell)
+        self.w_radius = field(widgets.Dropdown(
+            options=RADIUS.tolist(), value=RADIUS[0], description="Radius [cm]"))
+        self.w_rmax = field(widgets.Dropdown(
+            options=RIGIDITY_MAX.tolist(), value=RIGIDITY_MAX[0],
+            description="R_max [EV]", description_tooltip="Maximum rigidity [1e9 GV]"))
+        self.w_bfield = field(widgets.Dropdown(
+            options=B_FIELD.tolist(), value=B_FIELD[0], description="B [G]"))
+        self.w_local_rate = field(widgets.BoundedFloatText(
+            value=50, min=0, max=1e6, step=0.1, description="Local rate"))
+        self.w_redshift = field(widgets.BoundedFloatText(
+            value=0.020, min=0, max=5.0, step=0.001, description="Redshift"))
 
-        param = GridspecLayout(3, 2)
-        param[0, 0] = self.w_radius
-        param[1, 0] = self.w_rmax
-        param[2, 0] = self.w_bfield
-        param[0, 1] = self.w_local_rate
-        param[1, 1] = self.w_redshift
-        self.param_grid = param
+        self.param_box = VBox([self.w_radius, self.w_rmax, self.w_bfield,
+                               self.w_local_rate, self.w_redshift],
+                              layout={"width": "240px"})
 
-        self.w_comp_type = widgets.RadioButtons(options=COMP_TYPES, value="Free",
-                                                description="Type:")
+        self.w_comp_type = widgets.ToggleButtons(
+            options=COMP_TYPES, value="Free", description="Star type",
+            style={"button_width": "104px", "description_width": "70px"})
         self.w_msg = widgets.HTML()
         self.w_elem = {
-            e: widgets.BoundedFloatText(value=12.5, min=1e-5, max=100, step=0.1,
-                                        description=f"{e} %:",
-                                        disabled=(e == "Fe"), layout=cell)
+            e: field(widgets.BoundedFloatText(
+                value=12.5, min=1e-5, max=100, step=0.1, description=f"{e} %",
+                disabled=(e == "Fe")), label_w="40px", width="120px")
             for e in ELEMENTS
         }
-
-        comp = GridspecLayout(4, 3)
-        comp[0, 0] = self.w_comp_type
-        comp[3, 0] = self.w_msg
-        # Column-major fill so the on-screen grid matches the A/Z element order.
-        for n, e in enumerate(ELEMENTS):
-            comp[n % 4, 1 + n // 4] = self.w_elem[e]
-        self.comp_grid = comp
+        elem_grid = widgets.GridBox(
+            [self.w_elem[e] for e in ELEMENTS],
+            layout=widgets.Layout(grid_template_columns="repeat(4, 124px)",
+                                  grid_gap="0 8px", width="auto"))
+        self.comp_box = VBox([self.w_comp_type, elem_grid, self.w_msg],
+                             layout={"flex": "1 1 520px"})
 
     def card(self):
         """Return the styled widget card for this event."""
         title = HBox([HTML(f'<span class="tde-card-title">{self.label}</span>'),
-                      self.w_include])
-        body = HBox([self.param_grid, self.comp_grid])
+                      self.w_include],
+                     layout={"align_items": "center", "grid_gap": "16px"})
+        body = HBox([self.param_box, self.comp_box],
+                    layout={"flex_flow": "row wrap", "grid_gap": "8px 24px"})
         box = VBox([title, body])
         box.add_class("tde-card")
         box.add_class(f"tde-card-{self.key}")
@@ -451,7 +455,7 @@ class TDEsUI:
 
         self.preset_selector = widgets.ToggleButtons(
             options=["I want to play"] + list(PRESETS.keys()),
-            description="Preset:",
+            style={"button_width": "auto"},
         )
         preset_card = VBox([
             HTML('<span class="tde-section-title">Predefined best-fit options</span>'),
@@ -473,7 +477,8 @@ class TDEsUI:
             (name if ok else f"{name}  (coming soon)", name)
             for name, _, ok in AIR_SHOWER_MODELS]
         self.airshower_radio = widgets.RadioButtons(
-            options=airshower_options, value=DEFAULT_AIR_SHOWER, description="Air shower:")
+            options=airshower_options, value=DEFAULT_AIR_SHOWER,
+            layout={"width": "auto"})
         self.airshower_warn = HTML()
         self.airshower_radio.observe(self._on_airshower, names="value")
         self.syst_grid = self._make_syst_grid()
@@ -481,7 +486,7 @@ class TDEsUI:
         data_card = VBox([
             HTML('<span class="tde-section-title">Data sets, systematics &amp; '
                  'air-shower model</span>'),
-            HBox([
+            HBox(layout={"flex_flow": "row wrap", "grid_gap": "8px 28px"}, children=[
                 VBox([HTML("<b>UHECR data</b>")] + self.cr_checks),
                 VBox([HTML("<b>Neutrino data</b>")] + self.nu_checks),
                 VBox([HTML("<b>Air-shower model</b>"), self.airshower_radio,
@@ -516,7 +521,7 @@ class TDEsUI:
         # Auger column then TA column; rows = energy / <Xmax> / sigma(Xmax).
         self.syst_widgets = {}
         rows = [("E", "E"), ("Xmean", "<X>"), ("SigmaXmean", "σ<X>")]
-        grid = GridspecLayout(3, 2)
+        cells = {}
         for col, det in enumerate(("Auger", "TA")):
             for row, (field, short) in enumerate(rows):
                 is_energy = field == "E"
@@ -524,12 +529,16 @@ class TDEsUI:
                     value=0.0,
                     min=-42 if is_energy else -300, max=42 if is_energy else 300,
                     step=0.1 if is_energy else 1,
-                    description=f"{short} {det}", layout={"width": "max-content"})
+                    description=f"{short} {det}", style={"description_width": "80px"},
+                    layout={"width": "160px"})
                 w.observe(lambda ch, d=det, f=field: self._on_syst(d, f, ch["new"]),
                           names="value")
                 self.syst_widgets[(det, field)] = w
-                grid[row, col] = w
-        return grid
+                cells[(row, col)] = w
+        return widgets.GridBox(
+            [cells[(r, c)] for r in range(3) for c in range(2)],
+            layout=widgets.Layout(grid_template_columns="repeat(2, 164px)",
+                                  grid_gap="2px 6px"))
 
     # ---- shared handlers ----------------------------------------------- #
 
