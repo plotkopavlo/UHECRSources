@@ -255,7 +255,7 @@ class Scenario:
             options=RADIUS.tolist(), value=RADIUS[0], description="Radius [cm]"))
         self.w_rmax = field(widgets.Dropdown(
             options=RIGIDITY_MAX.tolist(), value=RIGIDITY_MAX[0],
-            description="R_max [EV]", description_tooltip="Maximum rigidity [1e9 GV]"))
+            description="R_max [EV]", tooltip="Maximum rigidity [1e9 GV]"))
         self.w_bfield = field(widgets.Dropdown(
             options=B_FIELD.tolist(), value=B_FIELD[0], description="B [G]"))
         self.w_local_rate = field(widgets.BoundedFloatText(
